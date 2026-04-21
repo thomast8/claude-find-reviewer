@@ -125,12 +125,17 @@ if candidate_pool="$(cache_get "candidates/$REPO_SLUG.json" 3600)"; then
   :  # cache hit
 else
   # Source 1: authors + reviewers of the last 30 merged PRs.
+  # Keep duplicates — the count per login is our activity-frequency proxy,
+  # which determines ordering so the most-engaged reviewers beat an
+  # alphabetical sort when we cap the pool.
   gh pr list --state merged --limit 30 \
     --json author,reviews \
-    --jq '[.[] | .author.login, (.reviews[]?.author.login)] | map(select(. != null)) | unique | .[]' \
-    >"$TMPDIR/logins_prs.txt" 2>/dev/null || : >"$TMPDIR/logins_prs.txt"
+    --jq '[.[] | .author.login, (.reviews[]?.author.login)] | map(select(. != null)) | .[]' \
+    >"$TMPDIR/logins_prs_multi.txt" 2>/dev/null || : >"$TMPDIR/logins_prs_multi.txt"
 
   # Source 2: commit authors in the last 90 days, mapped to GitHub logins.
+  # Each git-mapped login counts as a single tiebreaker entry (appended after
+  # the PR-ranked set); no need to weight by commit count.
   git log --since="90 days ago" --format='%ae' | sort -u >"$TMPDIR/emails_git.txt"
   [ -s "$EMAIL_CACHE" ] || echo '{}' >"$EMAIL_CACHE"
 
@@ -156,11 +161,14 @@ else
     [ -n "$login" ] && echo "$login" >>"$TMPDIR/logins_git.txt"
   done <"$TMPDIR/emails_git.txt"
 
-  # Cache the unfiltered, uncapped pool — PR-author exclusion and cap
-  # happen at read-time so the cache is reusable across PRs in this repo.
+  # Cache the unfiltered, uncapped, frequency-ordered pool. PR-author exclusion
+  # and cap happen at read time so the cache is reusable across PRs in this repo.
+  # Order: PR-authors-and-reviewers sorted by count desc, then git-only logins
+  # as tiebreakers, then drop bots. `awk '!seen[$0]++'` preserves insertion order.
   candidate_pool="$({
-    cat "$TMPDIR/logins_prs.txt" "$TMPDIR/logins_git.txt" 2>/dev/null
-  } | sort -u | grep -v '\[bot\]$')"
+    sort "$TMPDIR/logins_prs_multi.txt" 2>/dev/null | uniq -c | sort -rn | awk '{print $2}'
+    cat "$TMPDIR/logins_git.txt" 2>/dev/null
+  } | awk 'NF && !seen[$0]++' | grep -v '\[bot\]$')"
 
   printf '%s\n' "$candidate_pool" | cache_put "candidates/$REPO_SLUG.json"
 fi

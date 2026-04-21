@@ -85,7 +85,7 @@ load = clamp(load, 0, 100)
 
 if mode == "pr":
   fitness =
-      min(40, 5 * familiarity.files_touched + 1 * familiarity.commits)
+      round(0.40 * familiarity.score)                        # familiarity is already 0-100 (F1 of coverage × depth)
     + min(30, 5 * breadth_top_level_dirs_180d)
     + min(20, 4 * recent_reviews_in_repo_45d)
     + (10 if days_since_last_public_event != null and days_since <= 7 else 0)
@@ -101,6 +101,8 @@ score = min(load, fitness)
 ```
 
 Intuition: a reviewer with wide breadth (committed across many parts of the repo) is a viable reviewer even on code they haven't directly touched — they understand the codebase. In-repo reviews show they actually engage in review work here. Familiarity (PR mode) is the sharpest signal but also the rarest, so it's weighted highest when available.
+
+`familiarity.score` is an F1-style aggregate over **coverage** (fraction of the PR's changed files this reviewer has touched in the last 180d) and **depth** (average commits per changed file, capped at 3-commits-per-file = "fully familiar"). 0 when either is 0, 100 only when a reviewer has touched every changed file with deep engagement. Raw `files_touched` and `commits` stay in the JSON for transparency.
 
 Skip the PR author (already filtered by `gather.sh`, but double-check by name if `pr.author` is set).
 
@@ -128,7 +130,7 @@ Formatting per cell:
 - **Open reviews**: `open_review_requests_total`
 - **In-flight PRs**: `authored_open_prs_total` (with `(N draft)` suffix when `authored_open_drafts_total > 0`)
 - **Last active**: `<N>d ago` or `—` when `days_since_last_public_event == null`
-- **Familiarity** (PR mode): `<files_touched>f / <commits>c` or `—` when both are zero
+- **Familiarity** (PR mode): `<familiarity.score>` (0-100) or `—` when zero. Shows the F1 score directly; raw counts are in the JSON for anyone who wants to dig in.
 - **Breadth**: `<breadth_top_level_dirs_180d> dirs` or `—` when zero
 - **Notes**: comma-joined tags — `in-repo reviewer` (when `recent_reviews_in_repo_45d > 0`), `generalist` (when `breadth >= 6`), `possibly away`, `likely away`, `activity unknown`
 
@@ -141,6 +143,30 @@ After the table, one line each:
 **Avoid:** @<login> (<score>) — <reason>  [only if any candidate has score < 30 or "likely away"]
 **Caveats:** activity counts are public-only; gh search caps ~30/min so the candidate list is capped at 4.
 ```
+
+### 6. Pick reviewers (PR mode only)
+
+**Only in PR mode**, after the table + top pick, use `AskUserQuestion` with `multiSelect: true` to let the user pick which reviewers to actually request. This is the confirmation step — the user seeing the ranking and selecting is the consent to act.
+
+Skip this step in repo mode (there's no PR to assign reviewers to).
+
+Construct the question:
+
+- `question`: `"Request review from which of these on PR #<n>?"`
+- `header`: `"Reviewers"`
+- `multiSelect`: `true`
+- `options`: one per candidate in the table (in the same order the table rendered, which is score descending). Cap at 4 (AskUserQuestion's hard limit; matches `CANDIDATE_CAP`).
+  - `label`: `"@<login> (<score>)"`
+  - `description`: a short bottleneck-aware summary. In PR mode:
+    - Top candidate: append `(Recommended)` to the label.
+    - Description format: `"load <L>, fit <F> — <N> open reviews, <f>f/<c>c, <b> dirs"` — pull the same numbers the table shows.
+
+After the user responds:
+
+- **Empty selection** (or user picks "Other" with no input) → just say "No reviewers requested." and stop.
+- **One or more logins selected** → run `gh pr edit <n> --add-reviewer <login1>,<login2>,...` with the selected logins comma-joined. Surface the command's output to the user verbatim. If it errors (e.g. reviewer can't be added because the repo doesn't have that seat), surface that too.
+
+Never run `gh pr edit` without a prior explicit selection — the AskUserQuestion response IS the consent. If the user's "Other" text looks like a login (starts with `@` or is a plain username), treat it as an explicit extra reviewer to add alongside the selected ones.
 
 ## gather.sh output schema
 
@@ -167,7 +193,7 @@ After the table, one line each:
         "days_since_last_public_event": 2,
         "recent_reviews_in_repo_45d": 1,
         "breadth_top_level_dirs_180d": 4,
-        "familiarity": { "files_touched": 2, "commits": 7 } | null
+        "familiarity": { "files_touched": 2, "commits": 7, "score": 44 } | null
       }
     }
   ],
