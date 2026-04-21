@@ -1,0 +1,8 @@
+{
+  "name": "find-reviewer",
+  "version": "0.1.0",
+  "description": "Rank a repo's active contributors by their current capacity to review a new PR. Defaults to the current branch's PR; accepts a PR number or --repo-only. Scoring is min(load, fitness) where fitness blends familiarity with the changed files, breadth across the repo, and in-repo review engagement.",
+  "author": {
+    "name": "Thomas Tiotto"
+  }
+}

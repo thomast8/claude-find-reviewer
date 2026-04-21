@@ -1,0 +1,17 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "claude-find-reviewer",
+  "version": "0.1.0",
+  "description": "Pick the right PR reviewer: rank active contributors by live load (open reviews, in-flight PRs), breadth across the repo, and familiarity with the changed files. Auto-detects the current branch's PR.",
+  "owner": {
+    "name": "Thomas Tiotto"
+  },
+  "plugins": [
+    {
+      "name": "find-reviewer",
+      "description": "Rank a repo's active contributors by their current capacity to review a new PR. Defaults to the current branch's PR (falls back to a repo overview). Scores reviewers as min(load, fitness) so an unknown-but-idle reviewer doesn't get recommended just for being free. Uses server-side commit-author resolution so it works in private org repos with corporate emails. Caches under ~/.cache/find-reviewer/.",
+      "source": "./plugins/find-reviewer",
+      "category": "productivity"
+    }
+  ]
+}
